@@ -207,8 +207,8 @@ fn column_names(rows: &[HashMap<String, String>]) -> Vec<String> {
 /// The returned string is the header row, a `---` separator row and one row per
 /// input map, each terminated by a newline.
 ///
-/// Every column is wide enough to hold its widest content (the longest header
-/// name or cell value) and each cell is padded accordingly, e.g.
+/// Every column is as wide as its largest content (the longest header name or
+/// cell value) and each cell is right-padded to that width, e.g.
 ///
 /// ```txt
 /// | name     | age |
@@ -217,49 +217,55 @@ fn column_names(rows: &[HashMap<String, String>]) -> Vec<String> {
 /// ```
 pub fn dump(rows: &[HashMap<String, String>]) -> String {
     let names = column_names(rows);
+    if names.is_empty() {
+        return String::new();
+    }
+
+    // The width of every column is the largest string length found in the
+    // header name or any cell value for that column.
+    let mut widths: Vec<usize> = names.iter().map(String::len).collect();
+    for row in rows {
+        for (name, value) in row {
+            let idx = names.iter().position(|n| n == name).unwrap();
+            widths[idx] = widths[idx].max(value.len());
+        }
+    }
 
     let mut out = String::new();
 
-    // Header row: `| name | age | job |`
-    if !names.is_empty() {
-        let header_cells: Vec<&str> = names.iter().map(String::as_str).collect();
-        out.push_str(&format!("| {} |\n", header_cells.join(" | ")));
+    // Header row: every name is padded to its column width.
+    let header_cells: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| pad(name, widths[i]))
+        .collect();
+    out.push_str(&format!("| {} |\n", header_cells.join(" | ")));
 
-        // Compute the width of every column. The width is the largest string
-        // length found in the header name or any cell value.
-        let mut widths: Vec<usize> = names.iter().map(String::len).collect();
-        for row in rows {
-            for (name, value) in row {
-                let idx = names.iter().position(|n| n == name).unwrap();
-                if value.len() > widths[idx] {
-                    widths[idx] = value.len();
-                }
-            }
-        }
+    // Separator row: `width + 2` dashes per column, e.g. `|----------|-----|`.
+    let sep_cells: Vec<String> = widths.iter().map(|w| "-".repeat(w + 2)).collect();
+    out.push_str(&format!("|{}|\n", sep_cells.join("|")));
 
-        // Separator row: `|----------|-----|` (width + 2 dashes per column).
-        let sep_cells: Vec<String> =
-            widths.iter().map(|w| "-".repeat(w + 2)).collect();
-        out.push_str(&format!("|{}|\n", sep_cells.join("|")));
-    }
-
-    // Data rows. Each cell renders as the value padded to the column width,
-    // then the cells are joined with ` | ` (like the header) and wrapped in
-    // `| ... |\n`.
+    // Data rows. Each cell is padded to its column width (missing cells render
+    // as empty), then the cells are joined with ` | ` and wrapped in `| ... |`.
     for row in rows {
         let cells: Vec<String> = names
             .iter()
             .enumerate()
             .map(|(i, name)| {
-                let value = row.get(name).map(String::as_str).unwrap_or(" ").to_string();
-                let padding = widths[i].saturating_sub(value.len());
-                format!("{}{}", value, " ".repeat(padding))
+                let value = row.get(name).map(String::as_str).unwrap_or("");
+                pad(value, widths[i])
             })
             .collect();
         out.push_str(&format!("| {} |\n", cells.join(" | ")));
     }
 
     out
+}
+
+/// Right-pad `value` with spaces to `width`.
+fn pad(value: &str, width: usize) -> String {
+    let padding = width.saturating_sub(value.len());
+    format!("{value}{}", " ".repeat(padding))
 }
 
 #[cfg(test)]
@@ -375,7 +381,7 @@ mod tests {
         rows3.insert("age".to_string(), "18".to_string());
         rows3.insert("job".to_string(), "Singer".to_string());
 
-        let expected = "| age | job | name |\n|--------|-----------|------|\n| Mira   | Superhero | 27   |\n| Pietro | Clown     | 24   |\n| Flora  | Singer    | 18   |\n";
+        let expected = "| age | job       | name   |\n|-----|-----------|--------|\n| 27  | Superhero | Mira   |\n| 24  | Clown     | Pietro |\n| 18  | Singer    | Flora  |\n";
 
         assert_eq!(dump(&[rows, rows2, rows3]), expected);
     }
@@ -411,7 +417,7 @@ mod tests {
         let mut other = HashMap::new();
         other.insert("job".to_string(), "Singer".to_string());
 
-        let expected = "| age | job | name |\n|-----|--------|------|\n| 27   |        | Mira |\n|      | Singer |      |\n";
+        let expected = "| age | job    | name |\n|-----|--------|------|\n| 27  |        | Mira |\n|     | Singer |      |\n";
         assert_eq!(dump(&[row, other]), expected);
     }
 
