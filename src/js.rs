@@ -2,7 +2,7 @@ use boa_engine::{
     object::builtins::{JsArray, JsFunction},
     Context, JsObject, JsString, JsValue, Source,
 };
-use std::collections::HashMap;
+use indexmap::IndexMap;
 
 /// Parse a JavaScript function expression into a Rust rule.
 ///
@@ -52,8 +52,8 @@ impl JsRule {
     pub fn apply(
         &self,
         context: &mut Context,
-        table: &[HashMap<String, String>],
-        row: &HashMap<String, String>,
+        table: &[IndexMap<String, String>],
+        row: &IndexMap<String, String>,
         index: usize,
     ) -> Result<String, String> {
         let table_obj = build_table(context, table);
@@ -74,7 +74,7 @@ impl JsRule {
     }
 }
 
-fn build_table(context: &mut Context, table: &[HashMap<String, String>]) -> JsValue {
+fn build_table(context: &mut Context, table: &[IndexMap<String, String>]) -> JsValue {
     let array = JsArray::new(context).expect("array construction");
     for row in table {
         array
@@ -84,7 +84,7 @@ fn build_table(context: &mut Context, table: &[HashMap<String, String>]) -> JsVa
     array.into()
 }
 
-fn build_row(context: &mut Context, row: &HashMap<String, String>) -> JsValue {
+fn build_row(context: &mut Context, row: &IndexMap<String, String>) -> JsValue {
     let obj = JsObject::with_object_proto(context.intrinsics());
     for (key, value) in row {
         obj.set(
@@ -109,14 +109,14 @@ fn to_cell_string(value: &JsValue, context: &mut Context) -> Result<String, Stri
 mod tests {
     use super::*;
 
-    fn sample_table() -> Vec<HashMap<String, String>> {
+    fn sample_table() -> Vec<IndexMap<String, String>> {
         let mut table = Vec::new();
         for (name, age, job) in [
             ("Mira", "27", "Superhero"),
             ("Pietro", "24", "Clown"),
             ("Flora", "18", "Singer"),
         ] {
-            let mut row = HashMap::new();
+            let mut row = IndexMap::new();
             row.insert("name".to_string(), name.to_string());
             row.insert("age".to_string(), age.to_string());
             row.insert("job".to_string(), job.to_string());
