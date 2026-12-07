@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use indexmap::IndexMap;
 
 use boa_engine::Context;
 use crate::js::{str_to_fn, JsRule};
@@ -8,7 +8,7 @@ use crate::js::{str_to_fn, JsRule};
 /// Each returned map maps a column name (from the header row) to the cell
 /// value in that column. Extension lines (starting with `:`) are ignored for
 /// now. Returns an `Err` describing why parsing failed.
-pub fn parse(table_str: &str) -> Result<Vec<HashMap<String, String>>, String> {
+pub fn parse(table_str: &str) -> Result<Vec<IndexMap<String, String>>, String> {
     let lines: Vec<&str> = table_str.lines().collect();
 
     // Collect the meaningful lines, skipping blank lines and extension lines.
@@ -34,7 +34,7 @@ pub fn parse(table_str: &str) -> Result<Vec<HashMap<String, String>>, String> {
         return Err("Header row must have at least one column".to_string());
     }
 
-    let mut rows: Vec<HashMap<String, String>> = Vec::new();
+    let mut rows: Vec<IndexMap<String, String>> = Vec::new();
 
     // The line immediately after the header must be the separator row.
     let mut iter = meaningful.iter().skip(1);
@@ -46,7 +46,7 @@ pub fn parse(table_str: &str) -> Result<Vec<HashMap<String, String>>, String> {
 
     for line in iter {
         let cells = parse_cells(line)?;
-        let mut row = HashMap::new();
+        let mut row = IndexMap::new();
         for (i, header) in headers.iter().enumerate() {
             let value = cells.get(i).map(|s| s.as_str()).unwrap_or("");
             row.insert(header.clone(), value.to_string());
@@ -115,11 +115,11 @@ pub fn extract_extensions(table_str: &str) -> Result<Vec<(String, JsRule)>, Stri
 ///
 /// If applying any extension fails, the whole function returns an error.
 pub fn extend(
-    inlet: &[HashMap<String, String>],
+    inlet: &[IndexMap<String, String>],
     extensions: &[(String, JsRule)],
-) -> Result<Vec<HashMap<String, String>>, String> {
+) -> Result<Vec<IndexMap<String, String>>, String> {
     let mut context = Context::default();
-    let mut result: Vec<HashMap<String, String>> =
+    let mut result: Vec<IndexMap<String, String>> =
         Vec::with_capacity(inlet.len().max(extensions.len()));
 
     for (index, row) in inlet.iter().enumerate() {
@@ -181,10 +181,11 @@ fn is_separator(line: &str) -> bool {
     cells.next().is_none()
 }
 
-/// Return the sorted, de-duplicated set of column names present across all
-/// rows. This gives a deterministic column order regardless of the (unordered)
-/// `HashMap` iteration order.
-fn column_names(rows: &[HashMap<String, String>]) -> Vec<String> {
+/// Return the de-duplicated set of column names present across all rows, in
+/// first-appearance order. This preserves the original order in which columns
+/// were inserted (header columns first, then extension columns), matching the
+/// order the source table was written in.
+fn column_names(rows: &[IndexMap<String, String>]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for row in rows {
         for key in row.keys() {
@@ -193,7 +194,6 @@ fn column_names(rows: &[HashMap<String, String>]) -> Vec<String> {
             }
         }
     }
-    names.sort();
     names
 }
 
@@ -201,8 +201,8 @@ fn column_names(rows: &[HashMap<String, String>]) -> Vec<String> {
 ///
 /// This is the inverse of [`parse`]: given the parsed rows (each mapping a
 /// column name to its cell value) it regenerates the markdown table. Column
-/// names are taken from the union of all row keys and sorted to produce
-/// deterministic output.
+/// names are taken from the union of all row keys, keeping their original
+/// insertion order.
 ///
 /// The returned string is the header row, a `---` separator row and one row per
 /// input map, each terminated by a newline.
@@ -215,7 +215,7 @@ fn column_names(rows: &[HashMap<String, String>]) -> Vec<String> {
 /// |----------|-----|
 /// | mira     | 21  |
 /// ```
-pub fn dump(rows: &[HashMap<String, String>]) -> String {
+pub fn dump(rows: &[IndexMap<String, String>]) -> String {
     let names = column_names(rows);
     if names.is_empty() {
         return String::new();
@@ -366,22 +366,22 @@ mod tests {
 
     #[test]
     fn test_dump_basic_table() {
-        let mut rows = HashMap::new();
+        let mut rows = IndexMap::new();
         rows.insert("name".to_string(), "Mira".to_string());
         rows.insert("age".to_string(), "27".to_string());
         rows.insert("job".to_string(), "Superhero".to_string());
 
-        let mut rows2 = HashMap::new();
+        let mut rows2 = IndexMap::new();
         rows2.insert("name".to_string(), "Pietro".to_string());
         rows2.insert("age".to_string(), "24".to_string());
         rows2.insert("job".to_string(), "Clown".to_string());
 
-        let mut rows3 = HashMap::new();
+        let mut rows3 = IndexMap::new();
         rows3.insert("name".to_string(), "Flora".to_string());
         rows3.insert("age".to_string(), "18".to_string());
         rows3.insert("job".to_string(), "Singer".to_string());
 
-        let expected = "| age | job       | name   |\n|-----|-----------|--------|\n| 27  | Superhero | Mira   |\n| 24  | Clown     | Pietro |\n| 18  | Singer    | Flora  |\n";
+        let expected = "| name   | age | job       |\n|--------|-----|-----------|\n| Mira   | 27  | Superhero |\n| Pietro | 24  | Clown     |\n| Flora  | 18  | Singer    |\n";
 
         assert_eq!(dump(&[rows, rows2, rows3]), expected);
     }
@@ -404,45 +404,45 @@ mod tests {
 
     #[test]
     fn test_dump_empty_rows() {
-        let rows: Vec<HashMap<String, String>> = Vec::new();
+        let rows: Vec<IndexMap<String, String>> = Vec::new();
         assert_eq!(dump(&rows), String::new());
     }
 
     #[test]
     fn test_dump_missing_cell_renders_empty() {
-        let mut row = HashMap::new();
+        let mut row = IndexMap::new();
         row.insert("name".to_string(), "Mira".to_string());
         row.insert("age".to_string(), "27".to_string());
 
-        let mut other = HashMap::new();
+        let mut other = IndexMap::new();
         other.insert("job".to_string(), "Singer".to_string());
 
-        let expected = "| age | job    | name |\n|-----|--------|------|\n| 27  |        | Mira |\n|     | Singer |      |\n";
+        let expected = "| name | age | job    |\n|------|-----|--------|\n| Mira | 27  |        |\n|      |     | Singer |\n";
         assert_eq!(dump(&[row, other]), expected);
     }
 
     #[test]
-    fn test_dump_columns_are_sorted() {
-        let mut row = HashMap::new();
+    fn test_dump_columns_keep_insertion_order() {
+        let mut row = IndexMap::new();
         row.insert("zebra".to_string(), "1".to_string());
         row.insert("alpha".to_string(), "2".to_string());
 
-        let expected = "| alpha | zebra |\n|-------|-------|\n| 2     | 1     |\n";
+        let expected = "| zebra | alpha |\n|-------|-------|\n| 1     | 2     |\n";
         assert_eq!(dump(&[row]), expected);
     }
 
     #[test]
     fn test_extend_simple_extension() {
         // A single working extension that upper-cases the name column.
-        let inlet: Vec<HashMap<String, String>> = vec![
+        let inlet: Vec<IndexMap<String, String>> = vec![
             {
-                let mut row = HashMap::new();
+                let mut row = IndexMap::new();
                 row.insert("name".to_string(), "Mira".to_string());
                 row.insert("age".to_string(), "27".to_string());
                 row
             },
             {
-                let mut row = HashMap::new();
+                let mut row = IndexMap::new();
                 row.insert("name".to_string(), "Pietro".to_string());
                 row.insert("age".to_string(), "24".to_string());
                 row
@@ -491,15 +491,15 @@ mod tests {
     #[test]
     fn test_extend_no_extensions_is_identity() {
         // With no extensions the output equals the input for every row.
-        let inlet: Vec<HashMap<String, String>> = vec![
+        let inlet: Vec<IndexMap<String, String>> = vec![
             {
-                let mut row = HashMap::new();
+                let mut row = IndexMap::new();
                 row.insert("name".to_string(), "Mira".to_string());
                 row.insert("age".to_string(), "27".to_string());
                 row
             },
             {
-                let mut row = HashMap::new();
+                let mut row = IndexMap::new();
                 row.insert("job".to_string(), "Singer".to_string());
                 row
             },
@@ -517,9 +517,9 @@ mod tests {
 
     #[test]
     fn test_extend_invalid_extension_fails() {
-        let inlet: Vec<HashMap<String, String>> = vec![
+        let inlet: Vec<IndexMap<String, String>> = vec![
             {
-                let mut row = HashMap::new();
+                let mut row = IndexMap::new();
                 row.insert("name".to_string(), "Mira".to_string());
                 row
             },
@@ -539,5 +539,35 @@ mod tests {
             Err(err) => assert!(err.contains("failed"), "got: {err}"),
             Ok(_) => panic!("expected an error"),
         }
+    }
+
+    #[test]
+    fn test_dump_keeps_original_column_order() {
+        // The TASK.md example: the computed column must appear last, after the
+        // original columns, in the order they were written.
+        let table_str = "| name   | role      |\n\
+ |--------|-----------|\n\
+ | kurisu | bassist   |\n\
+ | betty  | guitarist |\n\
+ : job = (t, r, i) => `${r[\"name\"]} the ${r[\"role\"]}`";
+
+        let rows = parse(table_str).expect("Failed to parse table");
+        let extensions = extract_extensions(table_str).expect("Failed to extract extensions");
+        let extended = extend(&rows, &extensions).expect("extend should succeed");
+        let dumped = dump(&extended);
+
+        // The columns must come out in original order: name, role, job.
+        let header = dumped.lines().next().expect("header line");
+        let cols: Vec<&str> = header
+            .trim_start_matches('|')
+            .trim_end_matches('|')
+            .split('|')
+            .map(|s| s.trim())
+            .collect();
+        assert_eq!(cols, vec!["name", "role", "job"]);
+
+        // The computed values are still correct.
+        assert_eq!(extended[0].get("job").unwrap(), "kurisu the bassist");
+        assert_eq!(extended[1].get("job").unwrap(), "betty the guitarist");
     }
 }
